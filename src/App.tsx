@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { TopBar } from "./components/TopBar.tsx";
 import { VideoStage } from "./components/VideoStage.tsx";
-import { apiUrl } from "./lib/api.ts";
+import { apiUrl, parseJsonResponse } from "./lib/api.ts";
 import { StudioAudioEngine } from "./lib/audioPreview.ts";
 import type {
   RenderProgressState,
@@ -107,9 +107,11 @@ export default function App() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ commentaryMode: "hybrid" }),
         });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Video analysis failed");
-        const result = data.analysis as VideoAnalysisResult;
+        const data = await parseJsonResponse<{ analysis: VideoAnalysisResult }>(
+          res,
+          "Video analysis failed"
+        );
+        const result = data.analysis;
         setAnalysis(result);
         setShortsTitle(result.shortsTitle || "");
 
@@ -120,9 +122,11 @@ export default function App() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ voiceName: "Fenrir", cues: finalCues }),
           });
-          const synthData = await synthRes.json();
-          if (!synthRes.ok) throw new Error(synthData.error || "Voiceover synthesis failed");
-          finalCues = synthData.cues as VoiceoverCue[];
+          const synthData = await parseJsonResponse<{ cues: VoiceoverCue[] }>(
+            synthRes,
+            "Voiceover synthesis failed"
+          );
+          finalCues = synthData.cues;
           await audioEngineRef.current?.preloadVoiceovers(finalCues);
         }
 
@@ -253,8 +257,7 @@ export default function App() {
       const form = new FormData();
       form.append("video", file);
       const res = await fetch(apiUrl("/api/video/upload"), { method: "POST", body: form });
-      const data = (await res.json()) as VideoSessionData & { error?: string };
-      if (!res.ok) throw new Error(data.error || "Upload failed");
+      const data = await parseJsonResponse<VideoSessionData>(res, "Upload failed");
       await applyLoadedSession(data);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Video upload failed");
@@ -281,8 +284,7 @@ export default function App() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url, cookiesText: cookies }),
       });
-      const data = (await res.json()) as VideoSessionData & { error?: string };
-      if (!res.ok) throw new Error(data.error || "YouTube download failed");
+      const data = await parseJsonResponse<VideoSessionData>(res, "YouTube download failed");
       await applyLoadedSession(data);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "YouTube download failed");
@@ -337,9 +339,12 @@ export default function App() {
           watermark,
         }),
       });
-      const initData = await res.json();
-      if (!res.ok || !initData.jobId) {
-        throw new Error(initData.error || "Failed to start MP4 render");
+      const initData = await parseJsonResponse<{ jobId?: string }>(
+        res,
+        "Failed to start MP4 render"
+      );
+      if (!initData.jobId) {
+        throw new Error("Failed to start MP4 render");
       }
 
       const jobId = String(initData.jobId);
