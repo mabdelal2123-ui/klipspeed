@@ -1,4 +1,5 @@
 import type { VoiceoverCue } from "../types.ts";
+import { apiUrl } from "./api.ts";
 
 /**
  * Synchronized Web Audio preview controller.
@@ -46,7 +47,7 @@ export class StudioAudioEngine {
 
   async loadOriginalAudio(url: string): Promise<void> {
     const ctx = this.ensureContext();
-    const res = await fetch(url);
+    const res = await fetch(apiUrl(url));
     if (!res.ok) throw new Error("Failed to load video audio");
     const arr = await res.arrayBuffer();
     this.originalBuffer = await ctx.decodeAudioData(arr);
@@ -61,7 +62,7 @@ export class StudioAudioEngine {
       cues.map(async (cue) => {
         if (!cue.audioUrl || this.voBuffers.has(cue.audioUrl)) return;
         try {
-          const res = await fetch(cue.audioUrl);
+          const res = await fetch(apiUrl(cue.audioUrl));
           if (!res.ok) return;
           const arr = await res.arrayBuffer();
           const decoded = await ctx.decodeAudioData(arr);

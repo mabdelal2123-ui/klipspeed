@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { TopBar } from "./components/TopBar.tsx";
 import { VideoStage } from "./components/VideoStage.tsx";
+import { apiUrl } from "./lib/api.ts";
 import { StudioAudioEngine } from "./lib/audioPreview.ts";
 import type {
   RenderProgressState,
@@ -101,7 +102,7 @@ export default function App() {
       setIsAutoRunning(true);
       setErrorMsg(null);
       try {
-        const res = await fetch(`/api/video/${targetSession.videoId}/analyze`, {
+        const res = await fetch(apiUrl(`/api/video/${targetSession.videoId}/analyze`), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ commentaryMode: "hybrid" }),
@@ -114,7 +115,7 @@ export default function App() {
 
         let finalCues = result.voiceoverCues || [];
         if (withVoiceover && finalCues.length > 0) {
-          const synthRes = await fetch("/api/voiceover/generate", {
+          const synthRes = await fetch(apiUrl("/api/voiceover/generate"), {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ voiceName: "Fenrir", cues: finalCues }),
@@ -251,7 +252,7 @@ export default function App() {
     try {
       const form = new FormData();
       form.append("video", file);
-      const res = await fetch("/api/video/upload", { method: "POST", body: form });
+      const res = await fetch(apiUrl("/api/video/upload"), { method: "POST", body: form });
       const data = (await res.json()) as VideoSessionData & { error?: string };
       if (!res.ok) throw new Error(data.error || "Upload failed");
       await applyLoadedSession(data);
@@ -275,7 +276,7 @@ export default function App() {
       setIsPlaying(false);
     }
     try {
-      const res = await fetch("/api/video/youtube", {
+      const res = await fetch(apiUrl("/api/video/youtube"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url, cookiesText: cookies }),
@@ -324,7 +325,7 @@ export default function App() {
     });
 
     try {
-      const res = await fetch("/api/render", {
+      const res = await fetch(apiUrl("/api/render"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -344,7 +345,7 @@ export default function App() {
       const jobId = String(initData.jobId);
       pollTimerRef.current = window.setInterval(async () => {
         try {
-          const stRes = await fetch(`/api/render/${jobId}/status`);
+          const stRes = await fetch(apiUrl(`/api/render/${jobId}/status`));
           const stData = (await stRes.json()) as RenderProgressState;
           if (!stRes.ok) return;
 
@@ -383,7 +384,9 @@ export default function App() {
     setErrorMsg(null);
     try {
       const CHUNK_SIZE = 8 * 1024 * 1024;
-      const url = `${renderResult.downloadUrl}?name=${encodeURIComponent(renderResult.filename)}`;
+      const url = apiUrl(
+        `${renderResult.downloadUrl}?name=${encodeURIComponent(renderResult.filename)}`
+      );
       let blob: Blob;
 
       const extractErrorMessage = async (res: Response): Promise<string> => {
@@ -590,7 +593,7 @@ export default function App() {
               </div>
 
               <video
-                src={renderResult.previewUrl}
+                src={apiUrl(renderResult.previewUrl)}
                 controls
                 playsInline
                 className="w-full max-h-[320px] rounded-lg bg-black border border-white/[0.1]"

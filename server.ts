@@ -123,6 +123,34 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: "25mb" }));
 
+  const allowedOrigins = (process.env.CORS_ORIGIN || "")
+    .split(",")
+    .map((o) => o.trim().replace(/\/+$/, ""))
+    .filter(Boolean);
+
+  if (allowedOrigins.length > 0) {
+    app.use((req, res, next) => {
+      const origin = typeof req.headers.origin === "string" ? req.headers.origin.replace(/\/+$/, "") : "";
+      if (allowedOrigins.includes("*")) {
+        res.setHeader("Access-Control-Allow-Origin", "*");
+      } else if (origin && allowedOrigins.includes(origin)) {
+        res.setHeader("Access-Control-Allow-Origin", origin);
+        res.setHeader("Vary", "Origin");
+      }
+      res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type, Range");
+      res.setHeader(
+        "Access-Control-Expose-Headers",
+        "Content-Range, Accept-Ranges, Content-Length, Content-Disposition"
+      );
+      if (req.method === "OPTIONS") {
+        res.status(204).end();
+        return;
+      }
+      next();
+    });
+  }
+
   app.use("/api/work", express.static(WORK_ROOT));
   app.use("/assets", express.static(path.resolve(process.cwd(), "public/assets")));
 
@@ -490,7 +518,7 @@ async function startServer() {
     });
   }
 
-  const port = 3000;
+  const port = Number(process.env.PORT) || 3000;
   app.listen(port, "0.0.0.0", () => {
     console.log(`KLIPSPEED Studio listening on http://0.0.0.0:${port}`);
   });

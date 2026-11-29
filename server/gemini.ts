@@ -7,13 +7,21 @@ import { normalizeVoiceoverWav } from "./videoProcessor.ts";
 
 const execFileAsync = promisify(execFile);
 
-function getAiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error(
-      "GEMINI_API_KEY is missing. Configure your Gemini API key in Settings > Secrets."
-    );
-  }
+const KEY_COOLDOWN_MS = 60_000;
+const keyCooldownUntil = new Map<string, number>();
+let keyCursor = 0;
+
+function getConfiguredApiKeys(): string[] {
+  const multi = (process.env.GEMINI_API_KEYS || "")
+    .split(/[\n,]+/)
+    .map((k) => k.trim())
+    .filter(Boolean);
+  const single = (process.env.GEMINI_API_KEY || "").trim();
+  const merged = single ? [...multi, single] : multi;
+  return Array.from(new Set(merged));
+}
+
+function createAiClient(apiKey: string): GoogleGenAI {
   return new GoogleGenAI({
     apiKey,
     apiVersion: "v1beta",
@@ -25,32 +33,87 @@ function getAiClient(): GoogleGenAI {
   });
 }
 
+function isRateLimitError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return msg.includes("429") || msg.includes("RESOURCE_EXHAUSTED");
+}
+
 function isTransientError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
   return (
     msg.includes("503") ||
     msg.includes("UNAVAILABLE") ||
     msg.includes("high demand") ||
-    msg.includes("429") ||
-    msg.includes("RESOURCE_EXHAUSTED")
+    isRateLimitError(err)
   );
 }
 
+function pickNextAvailableKey(keys: string[], triedKeys: Set<string>): { key: string; index: number } | null {
+  const now = Date.now();
+  // First pass: prefer keys not currently in 429 cooldown
+  for (let offset = 0; offset < keys.length; offset++) {
+    const idx = (keyCursor + offset) % keys.length;
+    const candidate = keys[idx];
+    if (triedKeys.has(candidate)) continue;
+    if ((keyCooldownUntil.get(candidate) || 0) <= now) {
+      return { key: candidate, index: idx };
+    }
+  }
+  // Second pass: if all untried keys are cooling down, still try the next untried one
+  for (let offset = 0; offset < keys.length; offset++) {
+    const idx = (keyCursor + offset) % keys.length;
+    const candidate = keys[idx];
+    if (!triedKeys.has(candidate)) {
+      return { key: candidate, index: idx };
+    }
+  }
+  return null;
+}
+
 async function generateWithRetry(
-  ai: GoogleGenAI,
   models: string[],
   buildParams: (model: string) => Parameters<GoogleGenAI["models"]["generateContent"]>[0]
 ) {
+  const keys = getConfiguredApiKeys();
+  if (keys.length === 0) {
+    throw new Error(
+      "GEMINI_API_KEY is missing. Configure GEMINI_API_KEY or GEMINI_API_KEYS in your server environment."
+    );
+  }
+
   let lastError: unknown;
   for (let i = 0; i < models.length; i++) {
     const model = models[i];
-    try {
-      return await ai.models.generateContent(buildParams(model));
-    } catch (err) {
-      lastError = err;
-      if (!isTransientError(err) || i === models.length - 1) {
-        throw err;
+    const triedKeys = new Set<string>();
+
+    while (triedKeys.size < keys.length) {
+      const picked = pickNextAvailableKey(keys, triedKeys);
+      if (!picked) break;
+
+      triedKeys.add(picked.key);
+      keyCursor = picked.index;
+
+      try {
+        return await createAiClient(picked.key).models.generateContent(buildParams(model));
+      } catch (err) {
+        lastError = err;
+        if (isRateLimitError(err)) {
+          keyCooldownUntil.set(picked.key, Date.now() + KEY_COOLDOWN_MS);
+          keyCursor = (picked.index + 1) % keys.length;
+          // Immediately retry with the next configured API key if one exists
+          if (triedKeys.size < keys.length) {
+            continue;
+          }
+          break;
+        }
+        if (!isTransientError(err)) {
+          throw err;
+        }
+        break;
       }
+    }
+
+    if (i < models.length - 1) {
       const delayMs = 800 * (i + 1);
       await new Promise((r) => setTimeout(r, delayMs));
     }
@@ -136,7 +199,6 @@ export async function analyzeShortsVideo(
     }
   }
 
-  const ai = getAiClient();
   const proxyPath = await createAnalysisProxy(videoPath, workDir);
   const videoBytes = fs.readFileSync(proxyPath);
   const base64Video = videoBytes.toString("base64");
@@ -160,7 +222,6 @@ Tasks:
    Produce 3 to 4 well-spaced \`voiceoverCues\`, each short enough (5 to 12 words, 1.5s to 3.5s) to fit naturally without overlapping each other or drowning out the main punchlines. Keep \`startSec\` strictly >= 0 and \`endSec\` <= ${durationSec.toFixed(2)}.`;
 
   const response = await generateWithRetry(
-    ai,
     ["gemini-4-hydrogen", "gemini-4-hydrogen", "gemini-3.1-flash-lite"],
     (model) => ({
       model,
@@ -277,12 +338,10 @@ export async function generateMaleVoiceover(
   style: VoiceoverCue["style"],
   outputWavPath: string
 ): Promise<{ durationSec: number }> {
-  const ai = getAiClient();
   fs.mkdirSync(path.dirname(outputWavPath), { recursive: true });
 
   // Free TTS model with fallback to gemini-3.8-flash-tts if lite daily quota is reached
   const response = await generateWithRetry(
-    ai,
     ["gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts"],
     (model) => ({
       model,

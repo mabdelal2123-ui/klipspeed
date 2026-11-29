@@ -17,6 +17,7 @@ import type {
   VoiceoverCue,
   WatermarkConfig,
 } from "../types.ts";
+import { apiUrl } from "../lib/api.ts";
 
 interface VideoStageProps {
   session: VideoSessionData | null;
@@ -257,7 +258,7 @@ export function VideoStage({
             <>
               <video
                 ref={videoRef}
-                src={session.videoUrl}
+                src={apiUrl(session.videoUrl)}
                 playsInline
                 muted
                 onClick={onTogglePlay}
